@@ -20,7 +20,8 @@
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true
+      "edgeToEdgeEnabled": true,
+      "package": "com.barthfoth.dualapp"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -29,6 +30,9 @@
       "eas": {
         "projectId": "c726de75-b2dd-41f5-8f0a-9b82a0c2a26d"
       }
-    }
+    },
+    "plugins": [
+      "expo-font"
+    ]
   }
 }
