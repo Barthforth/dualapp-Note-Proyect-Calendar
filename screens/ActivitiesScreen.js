@@ -195,9 +195,7 @@ export default function ActivitiesScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [alertMsg, setAlertMsg] = useState(null); // { title, message } o null
 
-  const [tab, setTab] = useState('active'); // 'active' | 'history'
   const [statsFor, setStatsFor] = useState(null); // actividad activa cuya gráfica se muestra, o null
-  const [confirmDeleteHistory, setConfirmDeleteHistory] = useState(null); // actividad del historial a borrar, o null
 
   const [, forceTick] = useState(0);
   const today = todayISO();
@@ -205,13 +203,6 @@ export default function ActivitiesScreen() {
   const [weekStart, setWeekStart] = useState(currentWeekStart);
   const weekDates = useMemo(() => getWeekDates(weekStart), [weekStart]);
   const activeActivities = useMemo(() => activities.filter((a) => !a.finished), [activities]);
-  const finishedActivities = useMemo(
-    () =>
-      activities
-        .filter((a) => a.finished)
-        .sort((a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || '')),
-    [activities]
-  );
 
   useEffect(() => {
     (async () => {
@@ -339,19 +330,6 @@ export default function ActivitiesScreen() {
     showToast('Eliminado');
   }
 
-  function reactivateActivity(activity) {
-    const next = activities.map((a) => (a.id === activity.id ? { ...a, finished: false, finishedAt: null } : a));
-    persist(next);
-    showToast('Actualizado');
-  }
-
-  function doDeleteHistory() {
-    if (!confirmDeleteHistory) return;
-    persist(activities.filter((a) => a.id !== confirmDeleteHistory.id));
-    setConfirmDeleteHistory(null);
-    showToast('Eliminado');
-  }
-
   function markDayDone(activityId, iso) {
     const next = activities.map((a) => {
       if (a.id !== activityId) return a;
@@ -386,171 +364,117 @@ export default function ActivitiesScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.tabRow}>
-        <TouchableOpacity
-          style={[styles.tabBtn, tab === 'active' && styles.tabBtnActive]}
-          onPress={() => setTab('active')}
-        >
-          <Ionicons name="checkbox" size={16} color={tab === 'active' ? '#fff' : COLORS.textDim} />
-          <Text style={[styles.tabBtnText, tab === 'active' && styles.tabBtnTextActive]}>Activos</Text>
+      <View style={styles.weekHeader}>
+        <TouchableOpacity onPress={goPrevWeek} style={styles.weekNavBtn}>
+          <Ionicons name="chevron-back" size={20} color={COLORS.primaryLight} />
         </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabBtn, tab === 'history' && styles.tabBtnActive]}
-          onPress={() => setTab('history')}
-        >
-          <Ionicons name="time" size={16} color={tab === 'history' ? '#fff' : COLORS.textDim} />
-          <Text style={[styles.tabBtnText, tab === 'history' && styles.tabBtnTextActive]}>Historial</Text>
+        <View style={{ alignItems: 'center' }}>
+          <Text style={styles.weekHeaderText}>{formatRangeLabel(weekStart)}</Text>
+          {weekStart !== currentWeekStart && (
+            <TouchableOpacity onPress={() => setWeekStart(currentWeekStart)}>
+              <Text style={styles.todayLink}>Ir a esta semana</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        <TouchableOpacity onPress={goNextWeek} style={styles.weekNavBtn}>
+          <Ionicons name="chevron-forward" size={20} color={COLORS.primaryLight} />
         </TouchableOpacity>
       </View>
 
-      {tab === 'active' ? (
-        <>
-          <View style={styles.weekHeader}>
-            <TouchableOpacity onPress={goPrevWeek} style={styles.weekNavBtn}>
-              <Ionicons name="chevron-back" size={20} color={COLORS.primaryLight} />
-            </TouchableOpacity>
-            <View style={{ alignItems: 'center' }}>
-              <Text style={styles.weekHeaderText}>{formatRangeLabel(weekStart)}</Text>
-              {weekStart !== currentWeekStart && (
-                <TouchableOpacity onPress={() => setWeekStart(currentWeekStart)}>
-                  <Text style={styles.todayLink}>Ir a esta semana</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-            <TouchableOpacity onPress={goNextWeek} style={styles.weekNavBtn}>
-              <Ionicons name="chevron-forward" size={20} color={COLORS.primaryLight} />
-            </TouchableOpacity>
-          </View>
-
-          {activeActivities.length === 0 ? (
-            <View style={styles.empty}>
-              <Ionicons name="checkbox-outline" size={48} color={COLORS.textDim} />
-              <Text style={styles.emptyText}>Aún no tienes deberes</Text>
-              <Text style={styles.emptySub}>Toca + para crear el primero</Text>
-            </View>
-          ) : (
-            <FlatList
-              data={activeActivities}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
-              renderItem={({ item }) => {
-                const prog = weekProgress(item, weekDates, today);
-                const streak = computeStreak(item, today);
-                return (
-                  <View style={styles.card}>
-                    <View style={styles.cardTopRow}>
-                      <Text style={styles.cardTitle} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <View style={styles.cardTopRight}>
-                        <Text style={styles.progressText}>
-                          {prog.done}/{prog.counted}
-                        </Text>
-                        <TouchableOpacity onPress={() => setStatsFor(item)} hitSlop={8}>
-                          <Ionicons name="bar-chart-outline" size={16} color={COLORS.textDim} />
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => setConfirmFinish(item)} hitSlop={8}>
-                          <Ionicons name="flag-outline" size={16} color={COLORS.textDim} />
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => openEdit(item)} hitSlop={8}>
-                          <Ionicons name="pencil-outline" size={16} color={COLORS.textDim} />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                    <View style={styles.cardSubRow}>
-                      <Text style={styles.cardSub}>
-                        {item.frequency === 'daily' ? 'Todos los días' : item.days.map((d) => WEEKDAY_INITIALS[d]).join(' · ')}
-                      </Text>
-                      {streak > 0 && (
-                        <View style={styles.streakBadge}>
-                          <Ionicons name="flame" size={12} color={NEON_PURPLE} />
-                          <Text style={styles.streakText}>{streak}</Text>
-                        </View>
-                      )}
-                    </View>
-
-                    <View style={styles.weekGrid}>
-                      {weekDates.map((iso, idx) => {
-                        const state = cellState(item, iso, today);
-                        const dimmed = state === 'inactive' || state === 'future';
-                        // Un día ya confirmado como hecho queda fijo: no se puede tocar de nuevo.
-                        const locked = dimmed || state === 'done';
-                        return (
-                          <TouchableOpacity
-                            key={iso}
-                            disabled={locked}
-                            onPress={() => toggleCell(item, iso)}
-                            style={styles.dayCol}
-                            activeOpacity={0.7}
-                          >
-                            <Text style={[styles.dayColLabel, dimmed && styles.dayColLabelDim]}>
-                              {WEEKDAY_INITIALS[idx]}
-                            </Text>
-                            <View
-                              style={[
-                                styles.markOuter,
-                                state === 'done' && styles.markOuterDone,
-                                state === 'missed' && styles.markOuterMissed,
-                              ]}
-                            >
-                              <View
-                                style={[
-                                  styles.markInner,
-                                  state === 'done' && styles.markInnerDone,
-                                  state === 'missed' && styles.markInnerMissed,
-                                ]}
-                              >
-                                {state === 'done' && <Ionicons name="checkmark" size={14} color="#fff" />}
-                                {state === 'missed' && <Ionicons name="close" size={14} color="#fff" />}
-                              </View>
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              }}
-            />
-          )}
-
-          <TouchableOpacity style={styles.fab} onPress={openNew} activeOpacity={0.85}>
-            <Ionicons name="add" size={28} color="#fff" />
-          </TouchableOpacity>
-        </>
-      ) : finishedActivities.length === 0 ? (
+      {activeActivities.length === 0 ? (
         <View style={styles.empty}>
-          <Ionicons name="time-outline" size={48} color={COLORS.textDim} />
-          <Text style={styles.emptyText}>Sin proyectos finalizados</Text>
-          <Text style={styles.emptySub}>Lo que finalices aparecerá aquí</Text>
+          <Ionicons name="checkbox-outline" size={48} color={COLORS.textDim} />
+          <Text style={styles.emptyText}>Aún no tienes deberes</Text>
+          <Text style={styles.emptySub}>Toca + para crear el primero</Text>
         </View>
       ) : (
         <FlatList
-          data={finishedActivities}
+          data={activeActivities}
           keyExtractor={(item) => item.id}
           contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
-          renderItem={({ item }) => (
-            <View style={styles.card}>
-              <View style={styles.cardTopRow}>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.name}
-                </Text>
-                <View style={styles.cardTopRight}>
-                  <TouchableOpacity onPress={() => reactivateActivity(item)} hitSlop={8}>
-                    <Ionicons name="refresh-outline" size={16} color={COLORS.textDim} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => setConfirmDeleteHistory(item)} hitSlop={8}>
-                    <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
-                  </TouchableOpacity>
+          renderItem={({ item }) => {
+            const prog = weekProgress(item, weekDates, today);
+            const streak = computeStreak(item, today);
+            return (
+              <View style={styles.card}>
+                <View style={styles.cardTopRow}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <View style={styles.cardTopRight}>
+                    <Text style={styles.progressText}>
+                      {prog.done}/{prog.counted}
+                    </Text>
+                    <TouchableOpacity onPress={() => setStatsFor(item)} hitSlop={8}>
+                      <Ionicons name="bar-chart-outline" size={16} color={COLORS.textDim} />
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setConfirmFinish(item)} hitSlop={8}>
+                      <Ionicons name="flag-outline" size={16} color={COLORS.textDim} />
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => openEdit(item)} hitSlop={8}>
+                      <Ionicons name="pencil-outline" size={16} color={COLORS.textDim} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+                <View style={styles.cardSubRow}>
+                  <Text style={styles.cardSub}>
+                    {item.frequency === 'daily' ? 'Todos los días' : item.days.map((d) => WEEKDAY_INITIALS[d]).join(' · ')}
+                  </Text>
+                  {streak > 0 && (
+                    <View style={styles.streakBadge}>
+                      <Ionicons name="flame" size={12} color={NEON_PURPLE} />
+                      <Text style={styles.streakText}>{streak}</Text>
+                    </View>
+                  )}
+                </View>
+
+                <View style={styles.weekGrid}>
+                  {weekDates.map((iso, idx) => {
+                    const state = cellState(item, iso, today);
+                    const dimmed = state === 'inactive' || state === 'future';
+                    const locked = dimmed || state === 'done';
+                    return (
+                      <TouchableOpacity
+                        key={iso}
+                        disabled={locked}
+                        onPress={() => toggleCell(item, iso)}
+                        style={styles.dayCol}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.dayColLabel, dimmed && styles.dayColLabelDim]}>
+                          {WEEKDAY_INITIALS[idx]}
+                        </Text>
+                        <View
+                          style={[
+                            styles.markOuter,
+                            state === 'done' && styles.markOuterDone,
+                            state === 'missed' && styles.markOuterMissed,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.markInner,
+                              state === 'done' && styles.markInnerDone,
+                              state === 'missed' && styles.markInnerMissed,
+                            ]}
+                          >
+                            {state === 'done' && <Ionicons name="checkmark" size={14} color="#fff" />}
+                            {state === 'missed' && <Ionicons name="close" size={14} color="#fff" />}
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               </View>
-              <Text style={styles.cardSub}>
-                {item.finishedAt ? `Finalizado el ${formatDayLabel(isoFromDate(new Date(item.finishedAt)))}` : 'Finalizado'}
-              </Text>
-            </View>
-          )}
+            );
+          }}
         />
       )}
+
+      <TouchableOpacity style={styles.fab} onPress={openNew} activeOpacity={0.85}>
+        <Ionicons name="add" size={28} color="#fff" />
+      </TouchableOpacity>
 
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalWrap}>
@@ -704,17 +628,6 @@ export default function ActivitiesScreen() {
         onClose={() => setAlertMsg(null)}
       />
 
-      <AppModal
-        visible={!!confirmDeleteHistory}
-        variant="confirm"
-        title="Eliminar del historial"
-        message={confirmDeleteHistory ? `¿Eliminar "${confirmDeleteHistory.name}" del historial? Esto no se puede deshacer.` : ''}
-        cancelLabel="Cancelar"
-        confirmLabel="Eliminar"
-        onCancel={() => setConfirmDeleteHistory(null)}
-        onConfirm={doDeleteHistory}
-      />
-
       <Modal visible={!!statsFor} transparent animationType="fade" onRequestClose={() => setStatsFor(null)}>
         <View style={styles.statsBackdrop}>
           <View style={styles.statsCard}>
@@ -737,26 +650,6 @@ export default function ActivitiesScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  tabRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 8,
-  },
-  tabBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    flex: 1,
-    gap: 6,
-  },
-  tabBtnActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  tabBtnText: { color: COLORS.textDim, fontSize: 13, fontWeight: '600' },
-  tabBtnTextActive: { color: '#fff' },
   cardSubRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
   streakBadge: {
     flexDirection: 'row',
