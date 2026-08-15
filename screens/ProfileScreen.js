@@ -14,16 +14,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, TASK_COLORS, EVENT_ICONS } from '../theme';
 import { loadProfile, saveProfile, loadTasks, saveTasks } from '../storage';
 import { hashPin } from '../security';
+import {
+  useGoogleAuthRequest,
+  saveTokens,
+  clearTokens,
+  isGoogleConnected,
+} from '../googleCalendar';
 import AppModal from '../components/AppModal';
 import PinPad from '../components/PinPad';
 import Toast from '../components/Toast';
-
 const BIRTHDAY_ICON = EVENT_ICONS.find((i) => i.key === 'birthday').icon;
-
 function pad(n) {
   return String(n).padStart(2, '0');
 }
-
 // Crea/actualiza/quita la tarea anual del cumpleaños del usuario en la
 // Agenda, marcada con isProfileBirthday para poder encontrarla de nuevo
 // sin duplicarla.
@@ -49,23 +52,22 @@ function syncBirthdayTask(tasks, name, mm, dd) {
   };
   return [...withoutBirthday, task];
 }
-
 export default function ProfileScreen({ visible, onClose }) {
   const [profile, setProfile] = useState(null);
   const [name, setName] = useState('');
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
   const [wasNamed, setWasNamed] = useState(false);
-
   const [pinFlow, setPinFlow] = useState(null); // null | 'create-enter' | 'create-confirm' | 'change-enter' | 'change-confirm'
   const [flowDigits, setFlowDigits] = useState('');
   const [pendingPin, setPendingPin] = useState('');
   const [flowError, setFlowError] = useState(false);
   const [confirmDisablePin, setConfirmDisablePin] = useState(false);
-
   const [toast, setToast] = useState({ visible: false, message: '' });
   const [alertMsg, setAlertMsg] = useState(null);
-
+  const [googleConnected, setGoogleConnected] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [request, response, promptAsync] = useGoogleAuthRequest();
   useEffect(() => {
     if (!visible) return;
     (async () => {
@@ -85,19 +87,18 @@ export default function ProfileScreen({ visible, onClose }) {
       setFlowDigits('');
       setPendingPin('');
       setFlowError(false);
+      const connected = await isGoogleConnected();
+      setGoogleConnected(connected);
     })();
   }, [visible]);
-
   useEffect(() => {
     if (flowDigits.length !== 4 || !pinFlow) return;
-
     if (pinFlow === 'create-enter' || pinFlow === 'change-enter') {
       setPendingPin(flowDigits);
       setFlowDigits('');
       setPinFlow(pinFlow === 'create-enter' ? 'create-confirm' : 'change-confirm');
       return;
     }
-
     // pinFlow es '*-confirm'
     if (flowDigits !== pendingPin) {
       setFlowError(true);
@@ -110,7 +111,6 @@ export default function ProfileScreen({ visible, onClose }) {
       }, 400);
       return;
     }
-
     (async () => {
       const hash = await hashPin(flowDigits);
       const nextProfile = { ...profile, pinEnabled: true, pinHash: hash };
@@ -126,45 +126,64 @@ export default function ProfileScreen({ visible, onClose }) {
     // se leen con su valor más reciente dentro del efecto a propósito.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flowDigits]);
-
+  // Reacciona al resultado del login de Google (se dispara cuando vuelve
+  // de la pantalla de consentimiento). Solo depende de "response" a propósito:
+  // request/promptAsync cambian de identidad entre renders sin que eso
+  // signifique que hay un nuevo resultado que procesar.
+  useEffect(() => {
+    if (!response) return;
+    if (response.type === 'success') {
+      (async () => {
+        setGoogleBusy(true);
+        try {
+          // El proveedor de Google ya canjeo el codigo por los tokens.
+          const auth = response.authentication;
+          if (!auth || !auth.accessToken) throw new Error('Sin tokens');
+          await saveTokens(auth);
+          setGoogleConnected(true);
+          showToast('Conectado con Google Calendar');
+        } catch (e) {
+          showAlert('No se pudo conectar', 'Intenta de nuevo en unos segundos.');
+        } finally {
+          setGoogleBusy(false);
+        }
+      })();
+    } else if (response.type === 'error') {
+      showAlert('No se pudo conectar', 'Google devolvió un error. Intenta de nuevo.');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [response]);
   function showToast(message) {
     setToast({ visible: true, message });
     setTimeout(() => setToast({ visible: false, message: '' }), 1800);
   }
-
   function showAlert(title, message) {
     setAlertMsg({ title, message });
   }
-
   function handleFlowPress(d) {
     if (flowError || flowDigits.length >= 4) return;
     setFlowDigits((prev) => prev + d);
   }
-
   function handleFlowDelete() {
     if (flowError) return;
     setFlowDigits((prev) => prev.slice(0, -1));
   }
-
   function startCreatePin() {
     setPinFlow('create-enter');
     setFlowDigits('');
     setPendingPin('');
   }
-
   function startChangePin() {
     setPinFlow('change-enter');
     setFlowDigits('');
     setPendingPin('');
   }
-
   function cancelPinFlow() {
     setPinFlow(null);
     setFlowDigits('');
     setPendingPin('');
     setFlowError(false);
   }
-
   function confirmDisablePinYes() {
     const nextProfile = { ...profile, pinEnabled: false, pinHash: null };
     setProfile(nextProfile);
@@ -172,7 +191,14 @@ export default function ProfileScreen({ visible, onClose }) {
     setConfirmDisablePin(false);
     showToast('Actualizado');
   }
-
+  function handleConnectGoogle() {
+    promptAsync();
+  }
+  async function handleDisconnectGoogle() {
+    await clearTokens();
+    setGoogleConnected(false);
+    showToast('Desconectado de Google Calendar');
+  }
   async function handleSaveProfile() {
     if (!name.trim()) {
       showAlert('Falta el nombre', 'Escribe cómo quieres que te llame la app.');
@@ -192,20 +218,16 @@ export default function ProfileScreen({ visible, onClose }) {
       showAlert('Mes inválido', 'El mes debe estar entre 1 y 12.');
       return;
     }
-
     const birthday = d && m ? `${pad(m)}-${pad(d)}` : null;
     const nextProfile = { ...profile, name: name.trim(), birthday };
     setProfile(nextProfile);
     await saveProfile(nextProfile);
-
     const tasks = await loadTasks();
     const nextTasks = syncBirthdayTask(tasks, name, m, d);
     await saveTasks(nextTasks);
-
     showToast(wasNamed ? 'Actualizado' : 'Guardado');
     onClose();
   }
-
   if (!profile) {
     return (
       <Modal visible={visible} transparent animationType="fade">
@@ -213,7 +235,6 @@ export default function ProfileScreen({ visible, onClose }) {
       </Modal>
     );
   }
-
   const pinTitle =
     pinFlow === 'create-enter'
       ? 'Crea tu PIN'
@@ -222,7 +243,6 @@ export default function ProfileScreen({ visible, onClose }) {
       : pinFlow === 'change-enter'
       ? 'Nuevo PIN'
       : 'Confirma el nuevo PIN';
-
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalWrap}>
@@ -236,7 +256,6 @@ export default function ProfileScreen({ visible, onClose }) {
               <Text style={styles.modalSave}>Guardar</Text>
             </TouchableOpacity>
           </View>
-
           <Text style={styles.label}>Nombre</Text>
           <TextInput
             style={styles.input}
@@ -245,7 +264,6 @@ export default function ProfileScreen({ visible, onClose }) {
             value={name}
             onChangeText={setName}
           />
-
           <Text style={styles.label}>Fecha de nacimiento (sin año)</Text>
           <View style={styles.dateRow}>
             <TextInput
@@ -269,11 +287,8 @@ export default function ProfileScreen({ visible, onClose }) {
             <View style={{ flex: 1.4 }} />
           </View>
           <Text style={styles.hint}>Se agrega solo como recordatorio anual en tu Agenda.</Text>
-
           <View style={styles.divider} />
-
           <Text style={styles.sectionTitle}>Seguridad</Text>
-
           {pinFlow ? (
             <View style={styles.pinFlowWrap}>
               <Text style={styles.pinFlowTitle}>{pinTitle}</Text>
@@ -298,7 +313,6 @@ export default function ProfileScreen({ visible, onClose }) {
                   {profile.pinEnabled ? 'PIN activado' : 'Activar PIN de 4 dígitos'}
                 </Text>
               </TouchableOpacity>
-
               {profile.pinEnabled && (
                 <TouchableOpacity onPress={startChangePin} style={{ marginTop: 12 }}>
                   <Text style={styles.changePinText}>Cambiar PIN</Text>
@@ -306,9 +320,37 @@ export default function ProfileScreen({ visible, onClose }) {
               )}
             </>
           )}
+          <View style={styles.divider} />
+          <Text style={styles.sectionTitle}>Google Calendar</Text>
+          <Text style={styles.hint}>
+            Sincroniza (solo lectura) los eventos de tu calendario principal de Google dentro de la Agenda.
+          </Text>
+          {googleConnected ? (
+            <TouchableOpacity
+              style={[styles.reminderToggle, styles.reminderToggleActive]}
+              onPress={handleDisconnectGoogle}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="checkmark-circle" size={16} color="#fff" />
+              <Text style={[styles.reminderToggleText, styles.reminderToggleTextActive]}>
+                Conectado · Toca para desconectar
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.reminderToggle}
+              onPress={handleConnectGoogle}
+              activeOpacity={0.8}
+              disabled={!request || googleBusy}
+            >
+              <Ionicons name="logo-google" size={16} color={COLORS.textDim} />
+              <Text style={styles.reminderToggleText}>
+                {googleBusy ? 'Conectando...' : 'Conectar con Google Calendar'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
-
       <AppModal
         visible={confirmDisablePin}
         variant="confirm"
@@ -319,7 +361,6 @@ export default function ProfileScreen({ visible, onClose }) {
         onCancel={() => setConfirmDisablePin(false)}
         onConfirm={confirmDisablePinYes}
       />
-
       <AppModal
         visible={!!alertMsg}
         variant="alert"
@@ -328,12 +369,10 @@ export default function ProfileScreen({ visible, onClose }) {
         closeLabel="Entendido"
         onClose={() => setAlertMsg(null)}
       />
-
       <Toast visible={toast.visible} message={toast.message} />
     </Modal>
   );
 }
-
 const styles = StyleSheet.create({
   modalWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' },
   modalCard: {

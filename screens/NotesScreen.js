@@ -7,8 +7,9 @@ import {
   StyleSheet,
   Modal,
   TextInput,
-  KeyboardAvoidingView,
+  Keyboard,
   Platform,
+  StatusBar,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme';
@@ -36,7 +37,21 @@ export default function NotesScreen() {
   const [toast, setToast] = useState({ visible: false, message: '' });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pinLimitAlert, setPinLimitAlert] = useState(false);
+// Altura del teclado, para levantar la hoja de edicion por encima de el.
+  // Se maneja a mano porque KeyboardAvoidingView no funciona bien dentro de
+  // un Modal en Android.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => setKeyboardHeight(e.endCoordinates.height));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
   useEffect(() => {
     (async () => {
       const stored = await loadNotes();
@@ -212,8 +227,8 @@ export default function NotesScreen() {
       </TouchableOpacity>
 
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalWrap}>
-          <View style={styles.modalCard}>
+        <View style={styles.modalWrap}>
+          <View style={[styles.modalCard, { marginBottom: keyboardHeight }]}>
             <View style={styles.modalHeader}>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
                 <Text style={styles.modalCancel}>Cancelar</Text>
@@ -251,7 +266,7 @@ export default function NotesScreen() {
               </TouchableOpacity>
             )}
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
 
       <AppModal
@@ -335,12 +350,13 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   modalWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' },
-  modalCard: {
+modalCard: {
     backgroundColor: COLORS.surfaceAlt,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 20,
-    minHeight: '55%',
+    flex: 1,
+    marginTop: Platform.OS === 'android' ? (StatusBar.currentHeight || 24) + 16 : 48,
     borderTopWidth: 1,
     borderColor: COLORS.border,
   },

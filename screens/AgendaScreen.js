@@ -18,7 +18,7 @@ import { getHolidaysForYear } from '../holidays';
 import Toast from '../components/Toast';
 import AppModal from '../components/AppModal';
 import { syncAllReminders } from '../notifications';
-
+import { getValidAccessToken, fetchAllCalendarEvents } from '../googleCalendar';
 const TYPES = [
   { key: 'daily', label: 'Diario' },
   { key: 'weekly', label: 'Días' },
@@ -40,6 +40,10 @@ const MONTH_NAMES = [
 ];
 
 const DEFAULT_ICON = EVENT_ICONS[0].icon;
+
+// Color fijo para distinguir a simple vista los eventos que vienen de
+// Google Calendar (son de solo lectura, no tareas propias de la app).
+const GOOGLE_COLOR = '#4285F4';
 
 function pad(n) {
   return String(n).padStart(2, '0');
@@ -89,6 +93,41 @@ function itemsForDate(tasks, iso) {
       (t.type === 'weekly' && t.days.includes(wd)) ||
       (t.type === 'yearly' && sameMonthDay(t.date, iso))
   );
+}
+
+// --- Eventos sincronizados de Google Calendar ---
+
+// Los eventos de Google traen "start" como { date: 'YYYY-MM-DD' } si son
+// de todo el día, o { dateTime: 'YYYY-MM-DDTHH:mm:ssZ' } si tienen hora.
+function isoFromGoogleDate(startOrEnd) {
+  if (!startOrEnd) return null;
+  if (startOrEnd.date) return startOrEnd.date;
+  if (startOrEnd.dateTime) return startOrEnd.dateTime.slice(0, 10);
+  return null;
+}
+
+function timeFromGoogleDateTime(startOrEnd) {
+  if (!startOrEnd || !startOrEnd.dateTime) return null;
+  const d = new Date(startOrEnd.dateTime);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function normalizeGoogleEvent(ev) {
+  const iso = isoFromGoogleDate(ev.start);
+  if (!iso) return null;
+  return {
+    id: `g-${ev.id}`,
+    title: ev.summary || '(Sin título)',
+    iso,
+    time: timeFromGoogleDateTime(ev.start),
+    color: ev._calendarColor || GOOGLE_COLOR,
+    icon: 'logo-google',
+    isGoogleEvent: true,
+  };
+}
+
+function googleItemsForDate(events, iso) {
+  return events.filter((e) => e.iso === iso);
 }
 
 // Próximas fechas especiales (Navidad, Día de las madres, etc.) desde hoy
@@ -238,6 +277,10 @@ export default function AgendaScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [alertMsg, setAlertMsg] = useState(null); // { title, message } o null
 
+  const [googleEvents, setGoogleEvents] = useState([]);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [googleSyncing, setGoogleSyncing] = useState(false);
+
   useEffect(() => {
     (async () => {
       const stored = await loadTasks();
@@ -256,6 +299,49 @@ export default function AgendaScreen() {
   useEffect(() => {
     syncAllReminders(tasks, (dateISO) => nextOccurrence(dateISO, todayISO())).catch(() => {});
   }, [tasks]);
+
+  // Trae los eventos de Google Calendar (si el usuario ya conectó su cuenta
+  // desde Perfil). Si no hay conexión, simplemente no muestra nada extra:
+  // la agenda local sigue funcionando igual que siempre.
+  const syncGoogleEvents = useCallback(async () => {
+    const token = await getValidAccessToken();
+    if (!token) {
+      setGoogleAvailable(false);
+      setGoogleEvents([]);
+      return;
+    }
+    setGoogleAvailable(true);
+    try {
+      const rangeStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const rangeEnd = new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000).toISOString();
+    const items = await fetchAllCalendarEvents(token, rangeStart, rangeEnd);
+      setGoogleEvents(items.map(normalizeGoogleEvent).filter(Boolean));
+    } catch (e) {
+      // Falla silenciosa: la agenda local no debe romperse por un problema de red o de la API.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Se ejecuta cada vez que se entra a la pestaña de Agenda (el componente
+  // se monta de nuevo al cambiar de pestaña), así que si el usuario acaba
+  // de conectar su cuenta en Perfil, aquí se refleja sin pasos extra.
+  useEffect(() => {
+    syncGoogleEvents();
+  }, [syncGoogleEvents]);
+
+  async function handleGoogleSyncPress() {
+    if (!googleAvailable) {
+      showAlert(
+        'Google Calendar',
+        'Conecta tu cuenta desde Perfil y seguridad (ícono de engranaje) para ver aquí tus eventos.'
+      );
+      return;
+    }
+    setGoogleSyncing(true);
+    await syncGoogleEvents();
+    setGoogleSyncing(false);
+    showToast('Sincronizado con Google Calendar');
+  }
 
   const persist = useCallback(async (next) => {
     setTasks(next);
@@ -450,6 +536,10 @@ export default function AgendaScreen() {
   const today = todayISO();
 
   const upcomingHolidays = useMemo(() => getUpcomingHolidays(today), [today]);
+  const upcomingGoogleEvents = useMemo(
+    () => googleEvents.filter((e) => e.iso >= today).sort((a, b) => (a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0)),
+    [googleEvents, today]
+  );
 
   const sections = useMemo(() => {
     const daily = tasks.filter((t) => t.type === 'daily');
@@ -463,12 +553,16 @@ export default function AgendaScreen() {
     if (daily.length) out.push({ title: 'Tareas diarias', data: daily });
     if (weekly.length) out.push({ title: 'Esta semana', data: weekly });
     if (dated.length) out.push({ title: 'Fechas importantes', data: dated });
+    if (upcomingGoogleEvents.length) out.push({ title: 'Google Calendar', data: upcomingGoogleEvents });
     if (upcomingHolidays.length) out.push({ title: 'Fechas especiales', data: upcomingHolidays });
     return out;
-  }, [tasks, upcomingHolidays, today]);
+  }, [tasks, upcomingHolidays, upcomingGoogleEvents, today]);
 
   const selectedDateHoliday = holidaysMap[selectedDate];
-  const selectedDateItems = itemsForDate(tasks, selectedDate);
+  const selectedDateItems = [
+    ...itemsForDate(tasks, selectedDate),
+    ...googleItemsForDate(googleEvents, selectedDate),
+  ];
 
   return (
     <View style={styles.container}>
@@ -486,6 +580,13 @@ export default function AgendaScreen() {
         >
           <Ionicons name="list" size={16} color={viewMode === 'list' ? '#fff' : COLORS.textDim} />
           <Text style={[styles.modeBtnText, viewMode === 'list' && styles.modeBtnTextActive]}>Lista</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={handleGoogleSyncPress} style={styles.googleSyncBtn} activeOpacity={0.8}>
+          <Ionicons
+            name={googleAvailable ? 'sync' : 'logo-google'}
+            size={17}
+            color={googleAvailable ? COLORS.primaryLight : COLORS.textDim}
+          />
         </TouchableOpacity>
       </View>
 
@@ -517,7 +618,9 @@ export default function AgendaScreen() {
                 const isSelected = cell.inMonth && cell.iso === selectedDate;
                 const isToday = cell.inMonth && cell.iso === today;
                 const holiday = cell.inMonth ? holidaysMap[cell.iso] : null;
-                const dayItems = cell.inMonth ? itemsForDate(tasks, cell.iso) : [];
+                const dayItems = cell.inMonth
+                  ? [...itemsForDate(tasks, cell.iso), ...googleItemsForDate(googleEvents, cell.iso)]
+                  : [];
                 return (
                   <View key={cell.key} style={styles.dayCellOuter}>
                     <TouchableOpacity
@@ -569,14 +672,25 @@ export default function AgendaScreen() {
               <Text style={styles.dayPanelEmpty}>Sin tareas para este día</Text>
             ) : (
               selectedDateItems.map((item) => (
-                <TouchableOpacity key={item.id} style={styles.card} onPress={() => openEdit(item)} activeOpacity={0.8}>
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.card}
+                  onPress={() =>
+                    item.isGoogleEvent
+                      ? showToast('Evento de Google Calendar (solo lectura)')
+                      : openEdit(item)
+                  }
+                  activeOpacity={0.8}
+                >
                   <View style={[styles.iconBadge, { backgroundColor: item.color }]}>
                     <Ionicons name={item.icon || DEFAULT_ICON} size={14} color="#1a1522" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardTitle}>
                       {item.title}
-                      {(item.type === 'date' || item.type === 'yearly') && item.time ? ` · ${item.time}` : ''}
+                      {(item.type === 'date' || item.type === 'yearly' || item.isGoogleEvent) && item.time
+                        ? ` · ${item.time}`
+                        : ''}
                     </Text>
                     {(item.type === 'date' || item.type === 'yearly') && (
                       <Countdown iso={selectedDate} time={item.time} />
@@ -611,6 +725,23 @@ export default function AgendaScreen() {
                   <Countdown iso={item.iso} time={null} />
                 </View>
               </View>
+            ) : item.isGoogleEvent ? (
+              <TouchableOpacity
+                style={styles.card}
+                onPress={() => showToast('Evento de Google Calendar (solo lectura)')}
+                activeOpacity={0.8}
+              >
+                <View style={[styles.iconBadge, { backgroundColor: item.color }]}>
+                  <Ionicons name={item.icon} size={14} color="#1a1522" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitle}>{item.title}</Text>
+                  <Text style={styles.cardSub}>
+                    {formatDateLabel(item.iso)}
+                    {item.time ? ` · ${item.time}` : ''}
+                  </Text>
+                </View>
+              </TouchableOpacity>
             ) : (
               <TouchableOpacity style={styles.card} onPress={() => openEdit(item)} activeOpacity={0.8}>
                 <View style={[styles.iconBadge, { backgroundColor: item.color }]}>
@@ -906,6 +1037,14 @@ const styles = StyleSheet.create({
   modeBtnActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
   modeBtnText: { color: COLORS.textDim, fontSize: 13, fontWeight: '600' },
   modeBtnTextActive: { color: '#fff' },
+  googleSyncBtn: {
+    width: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
   emptyText: { color: COLORS.text, fontSize: 16, fontWeight: '600', marginTop: 12 },
   emptySub: { color: COLORS.textDim, fontSize: 13, marginTop: 4, textAlign: 'center' },

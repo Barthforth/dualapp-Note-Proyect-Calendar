@@ -3,6 +3,7 @@
     "name": "nots_block",
     "slug": "snack-e7bc1d2a-d627-47d2-b48b-847c8e2f938e",
     "version": "1.0.0",
+    "scheme": "dualapp","scheme": ["dualapp", "com.barthfoth.dualapp"],
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -32,7 +33,9 @@
       }
     },
     "plugins": [
-      "expo-font"
+      "expo-font",
+      "expo-web-browser",
+      "expo-secure-store"
     ]
   }
 }
