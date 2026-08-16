@@ -13,7 +13,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, WEEKDAY_INITIALS, NEON_PURPLE, NEON_PURPLE_GLOW, NEON_RED, NEON_RED_GLOW } from '../theme';
-import { loadActivities, saveActivities } from '../storage';
+import { loadActivities, saveActivities, loadProfile } from '../storage';
+import { syncProjectReminders } from '../notifications';
 import AppModal from '../components/AppModal';
 import Toast from '../components/Toast';
 
@@ -219,6 +220,15 @@ export default function ActivitiesScreen() {
     return () => clearInterval(id);
   }, []);
 
+  // Cada vez que cambian las actividades, recalcula el aviso nocturno de
+  // tareas pendientes (si esta activado en Perfil y seguridad).
+  useEffect(() => {
+    (async () => {
+      const profile = await loadProfile();
+      await syncProjectReminders(activities, profile);
+    })().catch(() => {});
+  }, [activities]);
+  
   const persist = useCallback(async (next) => {
     setActivities(next);
     await saveActivities(next);

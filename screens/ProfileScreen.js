@@ -12,8 +12,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, TASK_COLORS, EVENT_ICONS } from '../theme';
-import { loadProfile, saveProfile, loadTasks, saveTasks } from '../storage';
-import { hashPin } from '../security';
+import { loadProfile, saveProfile, loadTasks, saveTasks, loadActivities } from '../storage';import { hashPin } from '../security';
+import { syncProjectReminders } from '../notifications';
 import {
   useGoogleAuthRequest,
   saveTokens,
@@ -67,6 +67,9 @@ export default function ProfileScreen({ visible, onClose }) {
   const [alertMsg, setAlertMsg] = useState(null);
   const [googleConnected, setGoogleConnected] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [projectReminder, setProjectReminder] = useState(false);
+  const [projectHour, setProjectHour] = useState('22');
+  const [projectMinute, setProjectMinute] = useState('00');
   const [request, response, promptAsync] = useGoogleAuthRequest();
   useEffect(() => {
     if (!visible) return;
@@ -75,6 +78,10 @@ export default function ProfileScreen({ visible, onClose }) {
       setProfile(p);
       setName(p.name || '');
       setWasNamed(!!p.name);
+      setProjectReminder(!!p.projectReminderEnabled);
+      const [ph, pm] = (p.projectReminderTime || '22:00').split(':');
+      setProjectHour(ph);
+      setProjectMinute(pm);
       if (p.birthday) {
         const [mm, dd] = p.birthday.split('-');
         setMonth(String(Number(mm)));
@@ -218,13 +225,31 @@ export default function ProfileScreen({ visible, onClose }) {
       showAlert('Mes inválido', 'El mes debe estar entre 1 y 12.');
       return;
     }
+    let projectReminderTime = profile.projectReminderTime || '22:00';
+    if (projectReminder) {
+      const ph = Number(projectHour);
+      const pm = projectMinute.trim() === '' ? 0 : Number(projectMinute);
+      if (Number.isNaN(ph) || ph < 0 || ph > 23 || Number.isNaN(pm) || pm < 0 || pm > 59) {
+        showAlert('Hora inválida', 'La hora del aviso debe ser 0-23 y los minutos 0-59.');
+        return;
+      }
+      projectReminderTime = `${pad(ph)}:${pad(pm)}`;
+    }
     const birthday = d && m ? `${pad(m)}-${pad(d)}` : null;
-    const nextProfile = { ...profile, name: name.trim(), birthday };
+    const nextProfile = {
+      ...profile,
+      name: name.trim(),
+      birthday,
+      projectReminderEnabled: projectReminder,
+      projectReminderTime,
+    };
     setProfile(nextProfile);
     await saveProfile(nextProfile);
     const tasks = await loadTasks();
     const nextTasks = syncBirthdayTask(tasks, name, m, d);
     await saveTasks(nextTasks);
+    const storedActivities = await loadActivities();
+    await syncProjectReminders(storedActivities, nextProfile);
     showToast(wasNamed ? 'Actualizado' : 'Guardado');
     onClose();
   }
@@ -348,6 +373,52 @@ export default function ProfileScreen({ visible, onClose }) {
                 {googleBusy ? 'Conectando...' : 'Conectar con Google Calendar'}
               </Text>
             </TouchableOpacity>
+          )}
+          <View style={styles.divider} />
+          <Text style={styles.sectionTitle}>Aviso de tareas pendientes</Text>
+          <Text style={styles.hint}>
+            Si al llegar la hora quedan tareas del día sin marcar en Proyecto, la app te avisa.
+          </Text>
+          <TouchableOpacity
+            style={[styles.reminderToggle, projectReminder && styles.reminderToggleActive]}
+            onPress={() => setProjectReminder((v) => !v)}
+            activeOpacity={0.8}
+          >
+            <Ionicons
+              name={projectReminder ? 'notifications' : 'notifications-outline'}
+              size={16}
+              color={projectReminder ? '#fff' : COLORS.textDim}
+            />
+            <Text style={[styles.reminderToggleText, projectReminder && styles.reminderToggleTextActive]}>
+              {projectReminder ? 'Aviso activado' : 'Activar aviso nocturno'}
+            </Text>
+          </TouchableOpacity>
+          {projectReminder && (
+            <>
+              <Text style={[styles.label, { marginTop: 14 }]}>Hora del aviso</Text>
+              <View style={styles.dateRow}>
+                <TextInput
+                  style={styles.dateInput}
+                  placeholder="HH"
+                  placeholderTextColor={COLORS.textDim}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  value={projectHour}
+                  onChangeText={setProjectHour}
+                />
+                <TextInput
+                  style={styles.dateInput}
+                  placeholder="MM"
+                  placeholderTextColor={COLORS.textDim}
+                  keyboardType="number-pad"
+                  maxLength={2}
+                  value={projectMinute}
+                  onChangeText={setProjectMinute}
+                />
+                <View style={{ flex: 1.4 }} />
+              </View>
+              <Text style={styles.hint}>Se guarda al tocar "Guardar" arriba.</Text>
+            </>
           )}
         </ScrollView>
       </KeyboardAvoidingView>

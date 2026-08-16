@@ -10,6 +10,8 @@ const DEFAULT_PROFILE = {
   birthday: null, // 'MM-DD', sin año
   pinEnabled: false,
   pinHash: null,
+  projectReminderEnabled: false,
+  projectReminderTime: '22:00',
 };
 
 export async function loadNotes() {

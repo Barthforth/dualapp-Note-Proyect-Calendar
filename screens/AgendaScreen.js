@@ -18,7 +18,6 @@ import { getHolidaysForYear } from '../holidays';
 import Toast from '../components/Toast';
 import AppModal from '../components/AppModal';
 import { syncAllReminders } from '../notifications';
-import { getValidAccessToken, fetchAllCalendarEvents } from '../googleCalendar';
 const TYPES = [
   { key: 'daily', label: 'Diario' },
   { key: 'weekly', label: 'Días' },
@@ -296,7 +295,7 @@ export default function AgendaScreen() {
 
   // Cada vez que cambian las tareas, reprograma todos los recordatorios
   // locales desde cero (evita duplicados y "salta" las anuales al año que sigue).
-  useEffect(() => {
+useEffect(() => {
     syncAllReminders(tasks, (dateISO) => nextOccurrence(dateISO, todayISO())).catch(() => {});
   }, [tasks]);
 
